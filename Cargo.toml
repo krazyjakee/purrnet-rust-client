@@ -10,6 +10,10 @@ readme = "README.md"
 keywords = ["purrnet", "bevy", "gamedev", "multiplayer"]
 categories = ["game-development", "parser-implementations"]
 publish = false
+include = [
+    "/src/**", "/examples/bevy.rs", "/tests/**", "/LICENSE", "/README.md",
+    "/CHANGELOG.md", "/Cargo.toml", "/Cargo.lock",
+]
 
 [dev-dependencies]
 bevy_ecs = { version = "0.20.1", default-features = false, features = ["std"] }

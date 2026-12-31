@@ -10,7 +10,7 @@ Imagine a player picking up a lantern. Which machine decides who owns it? Who dr
 
 ## What happens when I press a key?
 
-The following describes the planned live integration. Today's demo starts at step 4 with a saved frame.
+The [Walk demo](../native/README.md) uses movement and waves to demonstrate this flow. The offline example starts at step 4 with a saved frame.
 
 1. **Collect input.** Bevy reads the controls. Holding a direction is continuous input. A request to equip the lantern is a one-off command defined by the game.
 2. **Advance the game.** The embedded Cheetah runtime uses elapsed time to run the required simulation steps, called ticks. A display frame can span several ticks or none.

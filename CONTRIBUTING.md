@@ -1,6 +1,6 @@
 # Contributing
 
-Start with the [offline demo](README.md#try-it-in-a-terminal). The [plan](docs/implementation-plan.md) identifies the next milestone. A good first contribution is a test that changes row order while keeping both entity keys and updating the parent reference.
+Start with the [offline demo](README.md#try-it-in-a-terminal). See the [implementation plan](docs/implementation-plan.md) for milestones and the [Walk tutorial](native/README.md) for native development.
 
 ## Local checks
 
@@ -16,6 +16,26 @@ cargo run --locked --example bevy
 ```
 
 The separate documentation test runs the public API example. For changes to frame handling, also run the [Cheetah comparison](docs/native-interface.md#reproduce-the-sample-data). The default Rust checks use the committed samples.
+
+For native changes, build the [sample](sample/README.md) and set the variables in the [tutorial](native/README.md). Then run the following from the root on an Intel Mac.
+
+```sh
+sample/check.sh "$CHEETAH_SRC" "$CHEETAH_BUILD"
+(
+    cd native
+    cargo fmt --check
+    cargo clippy --locked --all-features --all-targets -- -D warnings
+    cargo test --locked --all-features --all-targets
+    cargo test --locked --doc
+    RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --all-features
+    cargo run --locked --example local
+)
+tools/check-multiplayer.sh
+cargo build --manifest-path native/Cargo.toml --locked --features desktop --example desktop --target-dir native/target
+tools/check-windows.sh
+```
+
+The last check requires a desktop session. It waits for both window processes to report two players and then stops them. Follow the keyboard walkthrough separately when changing input or drawing code.
 
 ## Sending a change
 

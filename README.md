@@ -5,7 +5,7 @@
 
 Bring a [PurrNet Cheetah](https://github.com/PurrNet/Cheetah) game into a Rust or Bevy app. The goal is to let Cheetah run the multiplayer simulation while Bevy handles controls, graphics and sound.
 
-**Early prototype · offline only.** Rust can read the entities in a Cheetah frame. The included Bevy example follows a player and an item across two frames. Joining a server, sending input and reading game components such as position are [planned](docs/implementation-plan.md).
+**Development preview.** Try the offline Bevy example below on a machine with Rust. On an Intel Mac, [build Walk and play in two windows](https://github.com/krazyjakee/purrnet-rust-client/blob/main/native/README.md). Cheetah runs the match on loopback UDP. Bevy collects input and displays the players.
 
 ## Try it in a terminal
 
@@ -32,11 +32,13 @@ The [example](examples/bevy.rs) uses two tiny [sample frames](tests/fixtures) ge
 
 | I want to… | Start here |
 | --- | --- |
-| Understand what Cheetah does and how it differs from Lion | [PurrNet for Bevy developers](docs/purrnet.md) |
-| Follow one frame through the example | [Bevy walkthrough](docs/bevy.md) |
-| Read the binary layout or check a version | [Native integration reference](docs/native-interface.md) |
-| Help get two players into a match | [Implementation plan](docs/implementation-plan.md) |
-| Run checks or make a first contribution | [Contributing](CONTRIBUTING.md) |
+| Understand what Cheetah does and how it differs from Lion | [PurrNet for Bevy developers](https://github.com/krazyjakee/purrnet-rust-client/blob/main/docs/purrnet.md) |
+| Follow one frame through the example | [Bevy walkthrough](https://github.com/krazyjakee/purrnet-rust-client/blob/main/docs/bevy.md) |
+| Read the binary layout or check a version | [Native integration reference](https://github.com/krazyjakee/purrnet-rust-client/blob/main/docs/native-interface.md) |
+| Host and join a local match | [Two-player tutorial](https://github.com/krazyjakee/purrnet-rust-client/blob/main/native/README.md) |
+| Check supported versions and packaging | [Release checklist](https://github.com/krazyjakee/purrnet-rust-client/blob/main/docs/release.md) |
+| Review native calls and failure cases | [Safety review](https://github.com/krazyjakee/purrnet-rust-client/blob/main/docs/native-safety.md) |
+| Run checks or make a first contribution | [Contributing](https://github.com/krazyjakee/purrnet-rust-client/blob/main/CONTRIBUTING.md) |
 
 ## Project scope
 

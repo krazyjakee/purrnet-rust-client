@@ -6,5 +6,6 @@ New here? [Run the example](../README.md#try-it-in-a-terminal) and keep its two 
 2. [Follow the player](bevy.md) walks through both frames and a small experiment.
 3. [Native integration reference](native-interface.md) maps the Rust reader to Cheetah's versioned C interfaces.
 4. [Implementation plan](implementation-plan.md) describes the work between this offline demo and two live players.
+5. [Post-release research](research.md) evaluates hosted rooms, browser support and additional component mappings.
 
 These are independent project notes. The [official Cheetah guides](https://purrnet.dev/docs/cheetah) cover game authoring. For reproducible results we link to source files at a specific release wherever a byte layout or function matters.

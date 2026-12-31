@@ -79,3 +79,44 @@ fn player_keeps_its_bevy_entity_when_the_item_disappears() {
     assert!(world.get::<ControlledHere>(original).unwrap().0);
     assert_eq!(world.query::<&ControlledHere>().iter(&world).count(), 1);
 }
+
+#[test]
+fn both_entities_keep_their_bevy_ids_and_ownership_when_rows_swap() {
+    const HEADER_BYTES: usize = 48;
+    const ROW_BYTES: usize = 32;
+    const PARENT_OFFSET: usize = HEADER_BYTES + 24;
+
+    let first = EntityTable::parse(FIRST).unwrap();
+    let mut rows = first.entities();
+    let player = rows.next().unwrap();
+    let item = rows.next().unwrap();
+
+    let mut reversed = FIRST.to_vec();
+    reversed[HEADER_BYTES..HEADER_BYTES + 2 * ROW_BYTES].rotate_left(ROW_BYTES);
+    reversed[PARENT_OFFSET..PARENT_OFFSET + 4].copy_from_slice(&1u32.to_le_bytes());
+
+    let second = EntityTable::parse(&reversed).unwrap();
+    let mut rows = second.entities();
+    let child = rows.next().unwrap();
+    let parent = rows.next().unwrap();
+    assert_eq!((child.key, parent.key), (item.key, player.key));
+    assert_eq!(child.parent_row, Some(1));
+    assert_eq!(parent.parent_row, None);
+
+    let mut world = World::new();
+    let mut mirror = Mirror::default();
+    mirror.apply(&mut world, FIRST).unwrap();
+    let player_id = mirror.entities[&player.key];
+    let item_id = mirror.entities[&item.key];
+    assert_ne!(player_id, item_id);
+    assert!(world.get::<ControlledHere>(player_id).unwrap().0);
+    assert!(!world.get::<ControlledHere>(item_id).unwrap().0);
+
+    mirror.apply(&mut world, &reversed).unwrap();
+    assert_eq!(mirror.entities[&player.key], player_id);
+    assert_eq!(mirror.entities[&item.key], item_id);
+    assert!(world.get::<ControlledHere>(player_id).unwrap().0);
+    assert!(!world.get::<ControlledHere>(item_id).unwrap().0);
+    assert_eq!(mirror.entities.len(), 2);
+    assert_eq!(world.entities().len(), 2);
+}

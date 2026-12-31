@@ -17,7 +17,7 @@ pub struct WalkStatus(pub String);
 #[derive(Component)]
 pub struct Avatar(pub Player);
 
-#[derive(Resource, Default, Clone, Copy)]
+#[derive(Default, Clone, Copy)]
 struct Controls {
     seconds: f32,
     width: f32,
@@ -27,7 +27,7 @@ struct Controls {
     retry: bool,
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 struct Pending {
     clear: bool,
     // None keeps the scene intact. Some(empty) removes all players.
@@ -42,7 +42,7 @@ struct Frame {
 trait Client: Sized + 'static {
     fn start(mode: Mode) -> Result<Self, String>;
     fn status(&self) -> (SessionState, u32);
-    fn frame(&mut self, input: Controls) -> Result<Frame, String>;
+    fn frame(&mut self, input: Controls, generation: u32) -> Result<Frame, String>;
 }
 
 struct Live {
@@ -56,9 +56,10 @@ struct Live {
 impl Client for Live {
     fn start(mode: Mode) -> Result<Self, String> {
         let host = Host::start(mode)?;
+        let schema = host.schema()?;
         Ok(Self {
-            map: PositionMap::resolve(host.schema()?)?,
-            feedback: Feedback::resolve(host.schema()?)?,
+            map: PositionMap::resolve(schema)?,
+            feedback: Feedback::resolve(schema)?,
             generation: host.status().1,
             wave_id: 0,
             host,
@@ -69,15 +70,14 @@ impl Client for Live {
         self.host.status()
     }
 
-    fn frame(&mut self, input: Controls) -> Result<Frame, String> {
-        let (state, generation) = self.status();
+    fn frame(&mut self, input: Controls, generation: u32) -> Result<Frame, String> {
         if self.generation != generation {
             self.feedback = Feedback::resolve(self.host.schema()?)?;
             self.generation = generation;
             self.wave_id = 0;
         }
         let mut notice = None;
-        if input.wave && state == SessionState::InMatch {
+        if input.wave {
             self.wave_id += 1;
             if let Err(error) = self.host.act(self.wave_id) {
                 notice = Some(format!("wave rejected ({error})"));
@@ -129,10 +129,8 @@ fn install<C: Client>(app: &mut App, mode: Mode) {
         notice: None,
     })
     .init_resource::<WalkStatus>()
-    .init_resource::<Controls>()
-    .init_resource::<Pending>()
     .add_systems(Startup, start::<C>)
-    .add_systems(Update, (collect, advance::<C>, apply).chain());
+    .add_systems(Update, collect.pipe(advance::<C>).pipe(apply));
 }
 
 fn start<C: Client>(mut session: NonSendMut<Session<C>>, mut status: ResMut<WalkStatus>) {
@@ -157,15 +155,14 @@ fn collect(
     time: Res<Time<Real>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     keyboard: Res<ButtonInput<KeyCode>>,
-    mut input: ResMut<Controls>,
-) {
-    *input = Controls::default();
-    let Ok(window) = windows.single() else {
-        return;
+) -> Option<Controls> {
+    let window = windows.single().ok()?;
+    let mut input = Controls {
+        seconds: time.delta_secs().min(1.0),
+        width: window.width().max(1.0),
+        height: window.height().max(1.0),
+        ..default()
     };
-    input.seconds = time.delta_secs().min(1.0);
-    input.width = window.width().max(1.0);
-    input.height = window.height().max(1.0);
     if window.focused {
         for (i, key) in [KeyCode::KeyW, KeyCode::KeyA, KeyCode::KeyS, KeyCode::KeyD]
             .into_iter()
@@ -176,32 +173,32 @@ fn collect(
         input.wave = keyboard.just_pressed(KeyCode::Space);
         input.retry = keyboard.just_pressed(KeyCode::KeyR);
     }
+    Some(input)
 }
 
 fn advance<C: Client>(
+    In(input): In<Option<Controls>>,
     mut session: NonSendMut<Session<C>>,
-    input: Res<Controls>,
-    mut pending: ResMut<Pending>,
     mut status: ResMut<WalkStatus>,
-) {
+) -> Pending {
     let session = &mut *session;
-    let mut input = *input;
-    if input.width == 0.0 {
-        return;
-    }
-    if session.client.is_none() && input.retry {
+    let mut pending = Pending::default();
+    let Some(mut input) = input else {
+        return pending;
+    };
+    let retry = session.client.is_none() && input.retry;
+    if retry {
         session.open(&mut status);
-        input.keys = 0;
-        input.wave = false;
     }
     let Some(client) = session.client.as_mut() else {
-        return;
+        return pending;
     };
-    if client.status().0 != SessionState::InMatch {
+    let (state, generation) = client.status();
+    if retry || state != SessionState::InMatch {
         input.keys = 0;
         input.wave = false;
     }
-    let result = client.frame(input);
+    let result = client.frame(input, generation);
     let (state, generation) = client.status();
     if state != SessionState::InMatch || session.generation != Some(generation) {
         pending.clear = true;
@@ -229,20 +226,18 @@ fn advance<C: Client>(
             }
         },
     }
+    pending
 }
 
 fn apply(
+    In(Pending { clear, players }): In<Pending>,
     mut commands: Commands,
-    mut pending: ResMut<Pending>,
     mut avatars: Query<(Entity, &mut Avatar, &mut Transform)>,
 ) {
-    let clear = std::mem::take(&mut pending.clear);
-    if !clear && pending.players.is_none() {
+    if !clear && players.is_none() {
         return;
     }
-    let mut next: HashMap<_, _> = pending
-        .players
-        .take()
+    let mut next: HashMap<_, _> = players
         .unwrap_or_default()
         .into_iter()
         .map(|p| (p.key, p))
@@ -260,7 +255,10 @@ fn apply(
         }
     }
     for player in next.into_values() {
-        commands.spawn(appearance(player));
+        commands.spawn((
+            Avatar(player),
+            Transform::from_translation(location(player)),
+        ));
     }
 }
 
@@ -268,13 +266,6 @@ fn location(player: Player) -> Vec3 {
     // Both coordinate systems have +X right, +Y up. One unit is 64 pixels.
     let [x, y] = player.position;
     Vec3::new(x * 64.0, y * 64.0, 0.0)
-}
-
-fn appearance(player: Player) -> impl Bundle {
-    (
-        Avatar(player),
-        Transform::from_translation(location(player)),
-    )
 }
 
 #[cfg(test)]
@@ -317,7 +308,8 @@ mod tests {
             (self.state, self.generation)
         }
 
-        fn frame(&mut self, input: Controls) -> Result<Frame, String> {
+        fn frame(&mut self, input: Controls, generation: u32) -> Result<Frame, String> {
+            assert_eq!(generation, self.generation);
             self.calls.push(input);
             Ok(Frame {
                 players: self.result.clone()?,

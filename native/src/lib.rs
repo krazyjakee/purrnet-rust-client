@@ -140,13 +140,13 @@ impl Host {
         {
             return Err("loopback hosting requires PURR_HIDDEN=1 and an unset PURR_RELAY".into());
         }
-        let mut args = vec!["walk".to_owned()];
+        let mut args: Vec<Vec<u8>> = vec!["walk".into()];
         match mode {
             Mode::Local => args.push("--start".into()),
             Mode::Listen(0) | Mode::Join { port: 0, .. } => {
                 return Err("select a nonzero UDP port".into());
             }
-            Mode::Listen(port) => args.extend(["--host".into(), port.to_string()]),
+            Mode::Listen(port) => args.extend(["--host".into(), port.to_string().into_bytes()]),
             Mode::Join {
                 port,
                 latency_ms,
@@ -160,23 +160,19 @@ impl Host {
                 }
                 args.extend([
                     "--connect".into(),
-                    format!("127.0.0.1:{port}"),
+                    format!("127.0.0.1:{port}").into_bytes(),
                     "--latency".into(),
-                    latency_ms.to_string(),
+                    latency_ms.to_string().into_bytes(),
                     "--loss".into(),
-                    loss_percent.to_string(),
+                    loss_percent.to_string().into_bytes(),
                 ]);
             }
         }
-        let mut args: Vec<_> = args
-            .into_iter()
-            .map(|s| {
-                let mut b = s.into_bytes();
-                b.push(0);
-                b
-            })
-            .collect();
-        let mut argv: Vec<_> = args.iter_mut().map(|b| b.as_mut_ptr().cast()).collect();
+        let mut argv = Vec::with_capacity(args.len() + 1);
+        for arg in &mut args {
+            arg.push(0);
+            argv.push(arg.as_mut_ptr().cast());
+        }
         argv.push(std::ptr::null_mut());
         ACTIVE
             .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
@@ -260,8 +256,7 @@ impl Host {
         height: f32,
         keys: u8,
     ) -> Result<&[u8], String> {
-        if !seconds.is_finite()
-            || !(0.0..=1.0).contains(&seconds)
+        if !(0.0..=1.0).contains(&seconds)
             || !width.is_finite()
             || !height.is_finite()
             || width <= 0.

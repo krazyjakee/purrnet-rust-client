@@ -93,10 +93,6 @@ class Peer:
         self.history.append(f"< {reply}")
         return reply
 
-    def ready(self):
-        reply = self.read()
-        require(reply == "ready", f"{self.label}: expected ready, got {reply!r}")
-
     def step(self, keys=0, action=0):
         if self.paced:
             time.sleep(max(0, self.last_step + 1 / 60 - time.monotonic()))
@@ -127,6 +123,9 @@ class Peer:
             f"{self.label}: unexpected reply {reply!r}",
         )
         return reply
+
+    def step_frame(self, keys=0, action=0):
+        return expect_frame(self.step(keys, action), self.label)
 
     def close(self, check=True):
         if not self.process.stdin.closed:
@@ -176,13 +175,14 @@ def steps(limit=480):
 
 
 def expect_frame(reply, label):
-    require(isinstance(reply, Frame), f"{label}: expected frame, got {reply!r}")
+    if not isinstance(reply, Frame):
+        raise Failure(f"{label}: expected frame, got {reply!r}")
     return reply
 
 
 def wait_solo(host):
     for _ in steps():
-        frame = expect_frame(host.step(), host.label)
+        frame = host.step_frame()
         if len(frame.players) == 1:
             frame.owner()
             return frame
@@ -214,6 +214,7 @@ def settle(host, join, phase, confirmed):
     latest = None
     for index in steps():
         latest = (host.step(), join.step())
+        recorded = []
         for peer, frame, history, count in zip((host, join), latest, frames, confirmed):
             if frame == "connecting":
                 continue
@@ -224,7 +225,9 @@ def settle(host, join, phase, confirmed):
             )
             if index >= 90 and len(frame.players) == 2 and frame.confirmed == count:
                 history[frame.tick] = frame
-        common = frames[0].keys() & frames[1].keys()
+                recorded.append(frame.tick)
+        # A match must involve at least one tick recorded on this step.
+        common = [tick for tick in recorded if tick in frames[0] and tick in frames[1]]
         if common:
             tick = max(common)
             result = compare_pair(frames[0][tick], frames[1][tick], phase)
@@ -235,8 +238,8 @@ def settle(host, join, phase, confirmed):
 
 def move(host, join, phase, before, host_keys, join_keys):
     for _ in steps(90):
-        expect_frame(host.step(host_keys), host.label)
-        expect_frame(join.step(join_keys), join.label)
+        host.step_frame(host_keys)
+        join.step_frame(join_keys)
     after, _ = settle(host, join, phase, (0, 0))
     require(
         before.players.keys() == after.players.keys(),
@@ -269,22 +272,19 @@ def unchanged(before, after, phase):
 def play(start, executable, latency, loss):
     port = available_port()
     host = start("host", executable, "host", port)
-    host.ready()
     initial = wait_solo(host)
     key = initial.owner()
     for _ in steps(90):
-        expect_frame(host.step(D), host.label)
+        host.step_frame(D)
     for _ in steps(90):
-        moved = expect_frame(host.step(), host.label)
+        moved = host.step_frame()
     require(
         initial.players[key].distance(moved.players[key]) > POSITION_TOLERANCE,
         "host did not move before the late join",
     )
 
     def connect(label):
-        joiner = start(label, executable, "join", port, latency, loss)
-        joiner.ready()
-        return joiner
+        return start(label, executable, "join", port, latency, loss)
 
     join = connect("late joiner")
     pair, joined = settle(host, join, "late join", (0, 0))
@@ -293,8 +293,8 @@ def play(start, executable, latency, loss):
     pair = move(host, join, "joiner movement", pair, 0, A)
     move(host, join, "concurrent movement", pair, S, D)
 
-    expect_frame(host.step(), host.label)
-    expect_frame(join.step(action=1), join.label)
+    host.step_frame()
+    join.step_frame(action=1)
     settle(host, join, "confirmed wave", (1, 1))
     seen, _ = settle(host, join, "wave remains exactly once", (1, 1))
 
@@ -305,25 +305,23 @@ def play(start, executable, latency, loss):
         require(solo.confirmed == 1, "host lost or duplicated the confirmed wave")
         unchanged(seen.players[key], solo.players[key], "host after leave")
         join = connect(f"reconnect {attempt}")
-        seen, joined = settle(host, join, f"reconnect {attempt}", (1, 0))
-        later, later_joined = settle(host, join, f"neutral reconnect {attempt}", (1, 0))
+        _, joined = settle(host, join, f"reconnect {attempt}", (1, 0))
+        seen, later_joined = settle(host, join, f"neutral reconnect {attempt}", (1, 0))
         require(
             joined.players.keys() == later_joined.players.keys(),
             f"reconnect {attempt}: player identities changed at rest",
         )
         for player_key, player in joined.players.items():
             unchanged(player, later_joined.players[player_key], f"reconnect {attempt}")
-        seen = later
 
     # A new avatar can receive the previous player's slot and start again at ID 1.
-    expect_frame(host.step(), host.label)
-    expect_frame(join.step(action=1), join.label)
+    host.step_frame()
+    join.step_frame(action=1)
     settle(host, join, "new wave after reconnect", (2, 1))
     host.close()
     wait_reason(join, HOST_LEFT, "lost host", loss=loss)
     join.close()
     restarted = start("restarted host", executable, "host", port)
-    restarted.ready()
     wait_solo(restarted)
     join = connect("joiner after host restart")
     settle(restarted, join, "retry after host loss", (0, 0))
@@ -340,7 +338,7 @@ def wait_reason(peer, reason, phase, host=None, loss=0):
         expected += (f"disconnected {TIMEOUT}",)
     for _ in steps(3500):
         if host is not None:
-            expect_frame(host.step(), host.label)
+            host.step_frame()
         last = peer.step()
         if last in expected:
             print(f"{phase}: peer reported {last}")
@@ -357,27 +355,23 @@ def wait_reason(peer, reason, phase, host=None, loss=0):
 def failures(start, executable, mismatch):
     with udp_socket() as reserved:
         port = reserved.getsockname()[1]
-        busy = start("busy port", executable, "host", port)
+        busy = start("busy port", executable, "host", port, expect_ready=False)
         reply = busy.read()
         require(reply.startswith("error "), f"busy port: expected an error, got {reply!r}")
         print(f"busy port: {reply}")
 
     absent = start("unavailable host", executable, "join", port, 0, 0)
-    absent.ready()
     wait_reason(absent, TIMEOUT, "unavailable host")
     absent.close()
 
     host = start("retry host", executable, "host", port)
-    host.ready()
     wait_solo(host)
     wrong = start("incompatible joiner", mismatch, "join", port, 0, 0)
-    wrong.ready()
     wait_reason(wrong, MISMATCH, "incompatible build", host)
     wrong.close()
     wait_solo(host)
 
     join = start("retry joiner", executable, "join", port, 0, 0)
-    join.ready()
     settle(host, join, "compatible retry on same port", (0, 0))
     join.close()
     host.close()
@@ -387,8 +381,12 @@ def run(label, scenario, *arguments):
     with ExitStack() as stack:
         peers = []
 
-        def start(name, executable, *command):
-            return Peer(stack, peers, name, executable, *command)
+        def start(name, executable, *command, expect_ready=True):
+            peer = Peer(stack, peers, name, executable, *command)
+            if expect_ready:
+                reply = peer.read()
+                require(reply == "ready", f"{name}: expected ready, got {reply!r}")
+            return peer
 
         try:
             scenario(start, *arguments)

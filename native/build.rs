@@ -11,21 +11,23 @@ fn main() {
     let source = directory("CHEETAH_SRC");
     let build = directory("CHEETAH_BUILD");
     let game = build.join("sample");
-    for path in [
-        game.join("game.h"),
-        game.join("game.c"),
-        game.join("game_identity.c"),
-        build.join("platform/libpurr_platform.a"),
-        build.join("engine/libpurr.a"),
-    ] {
+    let libraries = [("platform", "purr_platform"), ("engine", "purr")];
+    let required = |path: PathBuf| {
         println!("cargo:rerun-if-changed={}", path.display());
         assert!(
             path.is_file(),
             "missing {}. Run sample/build.sh first",
             path.display()
         );
+        path
+    };
+    required(game.join("game.h"));
+    let simulation = required(game.join("game.c"));
+    let identity = required(game.join("game_identity.c"));
+    for (dir, lib) in libraries {
+        required(build.join(dir).join(format!("lib{lib}.a")));
     }
-    let generated = fs::read_to_string(game.join("game.c")).unwrap();
+    let generated = fs::read_to_string(&simulation).unwrap();
     assert!(
         generated.contains("const purr_embed_game purr_game_embed ="),
         "missing embed support. Rebuild the game with purrc --embed"
@@ -34,7 +36,6 @@ fn main() {
     for dir in [
         source.join("engine/include"),
         source.join("platform/include"),
-        game.clone(),
     ] {
         println!("cargo:rerun-if-changed={}", dir.display());
         cc.include(dir);
@@ -49,10 +50,11 @@ fn main() {
         .flag("-fno-fast-math")
         .flag("-ffp-contract=off")
         .flag("-fno-optimize-sibling-calls")
-        .file(game.join("game.c"))
-        .file(game.join("game_identity.c"))
+        .include(game)
+        .file(simulation)
+        .file(identity)
         .compile("walk");
-    for (dir, lib) in [("platform", "purr_platform"), ("engine", "purr")] {
+    for (dir, lib) in libraries {
         println!(
             "cargo:rustc-link-search=native={}",
             build.join(dir).display()

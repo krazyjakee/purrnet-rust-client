@@ -7,13 +7,14 @@ license = "MIT"
 publish = false
 
 [features]
-desktop = ["dep:bevy", "dep:softbuffer"]
+desktop = ["dep:bevy"]
 
 [dependencies]
 purrnet-rust-client = { path = ".." }
 bevy = { version = "=0.20.1", default-features = false, features = ["std", "bevy_winit", "x11"], optional = true }
 
-softbuffer = { version = "0.4.8", default-features = false, optional = true }
+[dev-dependencies]
+softbuffer = { version = "0.4.8", default-features = false }
 
 [build-dependencies]
 cc = "1"

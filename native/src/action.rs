@@ -27,6 +27,11 @@ pub struct Action {
     pub verified: bool,
 }
 
+const _: () = {
+    assert!(size_of::<WaveMap>() == 32 && std::mem::offset_of!(WaveMap, id) == 24);
+    assert!(size_of::<Action>() == 16 && std::mem::offset_of!(Action, verified) == 12);
+};
+
 unsafe extern "C" {
     fn client_wave(host: *mut c_void, id: i32) -> *const c_char;
     fn client_resolve_waves(json: *const u8, size: usize, map: *mut WaveMap) -> bool;

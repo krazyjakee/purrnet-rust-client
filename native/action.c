@@ -27,6 +27,7 @@ typedef struct {
     uint64_t hash;
     uint32_t type, size, player, generation, id;
 } wave_map;
+_Static_assert(sizeof(wave_map) == 32 && offsetof(wave_map, id) == 24, "WaveMap layout");
 
 bool client_resolve_waves(const uint8_t *json, size_t size, wave_map *out) {
     if (purr_embed_abi() != PURR_EMBED_ABI) return false;
@@ -49,6 +50,7 @@ typedef struct {
     uint32_t player, generation, id;
     bool verified;
 } action;
+_Static_assert(sizeof(action) == 16 && offsetof(action, verified) == 12, "Action layout");
 
 // Return the required slot count even if the caller's buffer is too small.
 int32_t client_read_waves(const uint8_t *frame, uint32_t size, const wave_map *map,

@@ -49,7 +49,9 @@ impl Drop for Lease {
 pub enum Mode {
     #[default]
     Local,
+    /// Listen on loopback. Start with PURR_HIDDEN=1 and PURR_RELAY unset.
     Listen(u16),
+    /// Connect to 127.0.0.1. Latency is per direction, loss is a percentage.
     Join {
         port: u16,
         latency_ms: u16,
@@ -57,6 +59,8 @@ pub enum Mode {
     },
 }
 
+/// Session state. The numeric reason is the ABI 70 disconnect reason.
+/// Display it with `{}` for a diagnostic that excludes peer-supplied messages.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
     Connecting,
@@ -126,6 +130,8 @@ impl Host {
         Self::start(Mode::Local)
     }
 
+    /// Claim the process-wide host. A failed initialization releases the claim.
+    /// A successful call can still be connecting. Check status after each frame.
     pub fn start(mode: Mode) -> Result<Self, String> {
         // Cheetah otherwise also offers rooms and listens on LAN interfaces.
         if matches!(mode, Mode::Listen(_))
@@ -236,6 +242,7 @@ impl Host {
         Ok(unsafe { std::slice::from_raw_parts(p, n as usize) })
     }
 
+    /// JSON for the statically linked game. Copy values before advancing.
     pub fn schema(&self) -> Result<&[u8], String> {
         let mut n = 0;
         // SAFETY: a static game cannot reload. Its schema lasts until destruction.
@@ -277,6 +284,8 @@ impl Host {
         }
     }
 
+    /// Read the confirmed world, which can be interpolated between ticks.
+    /// Events belong to the normal frame. Compare settled positions only.
     pub fn verified(&mut self) -> Result<&[u8], String> {
         let mut n = 0;
         // SAFETY: the next verified read also needs exclusive access.
@@ -303,6 +312,17 @@ mod tests {
         for _ in 0..2 {
             let mut host = Host::local().unwrap();
             assert!(Host::local().is_err());
+            assert!(
+                std::thread::spawn(|| Host::local().is_err())
+                    .join()
+                    .unwrap()
+            );
+            // SAFETY: null and zero-length native results must be rejected
+            // before any slice is constructed.
+            unsafe {
+                assert!(host.bytes(std::ptr::null(), 8, "null").is_err());
+                assert!(host.bytes(b"".as_ptr(), 0, "empty").is_err());
+            }
             assert!(host.frame(f32::NAN, 1., 1., 0).is_err());
             // The first presented frames precede the player join.
             for _ in 0..6 {

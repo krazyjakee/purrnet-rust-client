@@ -7,6 +7,7 @@ typedef struct {
     uint64_t game_hash;
     uint32_t type_id, stride, offset;
 } position_map;
+_Static_assert(sizeof(position_map) == 24 && offsetof(position_map, offset) == 16, "PositionMap layout");
 
 bool client_resolve_position(const uint8_t *json, size_t size, position_map *out,
                              char *error, size_t capacity) {

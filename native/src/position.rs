@@ -23,6 +23,10 @@ pub struct PositionMap {
     offset: u32,
 }
 
+// Match the bridge's uint64_t followed by three uint32_t values.
+const _: () =
+    assert!(size_of::<PositionMap>() == 24 && std::mem::offset_of!(PositionMap, offset) == 16);
+
 unsafe extern "C" {
     fn client_resolve_position(
         json: *const u8,

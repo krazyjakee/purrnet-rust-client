@@ -1,0 +1,16 @@
+[package]
+name = "purrnet-native"
+version = "0.1.0-dev"
+edition = "2024"
+rust-version = "1.97.1"
+license = "MIT"
+publish = false
+
+[dependencies]
+purrnet-rust-client = { path = ".." }
+
+[build-dependencies]
+cc = "1"
+
+[profile.dev]
+debug = 0

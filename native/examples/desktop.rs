@@ -62,6 +62,9 @@ fn title(status: Res<WalkStatus>, mut windows: Query<&mut Window, With<PrimaryWi
     let Ok(mut window) = windows.single_mut() else {
         return;
     };
+    if !status.is_changed() && !window.is_added() {
+        return;
+    }
     let title = format!("Walk  |  {}  |  WASD to move  |  Space to wave", status.0);
     if title != window.title {
         println!("{title}");
@@ -72,34 +75,59 @@ fn title(status: Res<WalkStatus>, mut windows: Query<&mut Window, With<PrimaryWi
 // A small software surface keeps the sample independent of graphics drivers.
 // Bevy owns the window and input. Only this example chooses how avatars look.
 #[derive(Default)]
-struct Canvas(Option<Surface<Handle, Handle>>);
+struct Canvas {
+    surface: Option<Surface<Handle, Handle>>,
+    viewport: Option<(NonZeroU32, NonZeroU32, f32)>,
+    points: Vec<(bool, IVec2)>,
+}
 
 fn draw(
-    window: Query<(&Window, &RawHandleWrapper), With<PrimaryWindow>>,
+    window: Query<(&Window, Ref<RawHandleWrapper>), With<PrimaryWindow>>,
     players: Query<(&Avatar, &Transform)>,
     mut canvas: NonSendMut<Canvas>,
+    mut points: Local<Vec<(bool, IVec2)>>,
 ) -> Result {
     let Ok((window, raw)) = window.single() else {
+        *canvas = Canvas::default();
         return Ok(());
     };
+    if raw.is_changed() {
+        *canvas = Canvas::default();
+    }
     let (Some(w), Some(h)) = (
         NonZeroU32::new(window.physical_width()),
         NonZeroU32::new(window.physical_height()),
     ) else {
+        canvas.viewport = None;
         return Ok(());
     };
-    if canvas.0.is_none() {
+    let scale = window.scale_factor();
+    let viewport = (w, h, scale);
+    let center = Vec2::new(w.get() as f32, h.get() as f32) * 0.5;
+    points.clear();
+    for (avatar, transform) in &players {
+        let point = transform.translation.truncate() * Vec2::new(scale, -scale);
+        points.push((avatar.0.owned, (center + point).round().as_ivec2()));
+    }
+    // Core Graphics retains the last image. Acquiring a fresh softbuffer
+    // allocates a full framebuffer even when all pixels are identical.
+    if canvas.viewport == Some(viewport) && canvas.points == *points {
+        return Ok(());
+    }
+    if canvas.surface.is_none() {
         // SAFETY: this non-send system runs on the main thread. Both handles
         // retain the primary window, and the surface stays on the same thread.
         let (display, window) = unsafe { (raw.get_handle(), raw.get_handle()) };
         let context = Context::new(display).map_err(|e| e.to_string())?;
-        canvas.0 = Some(Surface::new(&context, window).map_err(|e| e.to_string())?);
+        canvas.surface = Some(Surface::new(&context, window).map_err(|e| e.to_string())?);
     }
-    let surface = canvas.0.as_mut().unwrap();
-    surface.resize(w, h).map_err(|e| e.to_string())?;
+    let resize = canvas.viewport != Some(viewport);
+    let surface = canvas.surface.as_mut().unwrap();
+    if resize {
+        surface.resize(w, h).map_err(|e| e.to_string())?;
+    }
     let mut pixels = surface.buffer_mut().map_err(|e| e.to_string())?;
     let (width, height) = (w.get() as usize, h.get() as usize);
-    let scale = window.scale_factor();
     pixels.fill(0x101927);
     let step = (64.0 * scale).round().max(1.0) as usize;
     for y in (height / 2 % step..height).step_by(step) {
@@ -109,13 +137,10 @@ fn draw(
     }
     // Draw the local player last. Bevy's positive Y points up the screen.
     for local in [false, true] {
-        for (avatar, transform) in &players {
-            if avatar.0.owned != local {
+        for &(owned, IVec2 { x, y }) in points.iter() {
+            if owned != local {
                 continue;
             }
-            let point = transform.translation * scale;
-            let x = (width as f32 / 2. + point.x).round() as i32;
-            let y = (height as f32 / 2. - point.y).round() as i32;
             let color = if local { 0x36dfc1 } else { 0xffb543 };
             let radius = (15. * scale).round() as i32;
             for dy in -radius..=radius {
@@ -131,5 +156,7 @@ fn draw(
         }
     }
     pixels.present().map_err(|e| e.to_string())?;
+    canvas.viewport = Some(viewport);
+    std::mem::swap(&mut canvas.points, &mut points);
     Ok(())
 }

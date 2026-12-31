@@ -1,10 +1,12 @@
 //! Bevy integration for the Walk sample. Add `WalkPlugin(mode)` after
 //! `DefaultPlugins` and render the resulting Avatar and Transform components.
-use std::collections::HashMap;
+use std::fmt::Write;
 
 use bevy::{prelude::*, window::PrimaryWindow};
 
-use crate::{Feedback, Host, Mode, Player, PositionMap, State as SessionState};
+use crate::{
+    Action, Feedback, Host, MAX_PLAYERS, Mode, Player, PositionMap, State as SessionState,
+};
 
 /// Starts a single session on the app thread and drives it once per Update.
 pub struct WalkPlugin(pub Mode);
@@ -31,18 +33,18 @@ struct Controls {
 struct Pending {
     clear: bool,
     // None keeps the scene intact. Some(empty) removes all players.
-    players: Option<Vec<Player>>,
-}
-
-struct Frame {
-    players: Vec<Player>,
-    notice: Option<String>,
+    players: Option<[Option<Player>; MAX_PLAYERS]>,
 }
 
 trait Client: Sized + 'static {
     fn start(mode: Mode) -> Result<Self, String>;
     fn status(&self) -> (SessionState, u32);
-    fn frame(&mut self, input: Controls, generation: u32) -> Result<Frame, String>;
+    fn frame(
+        &mut self,
+        input: Controls,
+        generation: u32,
+        players: &mut Vec<Player>,
+    ) -> Result<Option<String>, String>;
 }
 
 struct Live {
@@ -70,15 +72,20 @@ impl Client for Live {
         self.host.status()
     }
 
-    fn frame(&mut self, input: Controls, generation: u32) -> Result<Frame, String> {
+    fn frame(
+        &mut self,
+        input: Controls,
+        generation: u32,
+        players: &mut Vec<Player>,
+    ) -> Result<Option<String>, String> {
         if self.generation != generation {
-            self.feedback = Feedback::resolve(self.host.schema()?)?;
+            self.feedback.reset();
             self.generation = generation;
             self.wave_id = 0;
         }
         let mut notice = None;
         if input.wave {
-            self.wave_id += 1;
+            self.wave_id = self.wave_id.saturating_add(1);
             if let Err(error) = self.host.act(self.wave_id) {
                 notice = Some(format!("wave rejected ({error})"));
             }
@@ -86,23 +93,42 @@ impl Client for Live {
         let bytes = self
             .host
             .frame(input.seconds, input.width, input.height, input.keys)?;
-        let players = self.map.read(bytes)?;
-        for action in self.feedback.read(bytes)? {
-            let phase = if action.verified {
-                "verified"
-            } else {
-                "predicted"
-            };
-            let event = format!("{phase} wave #{} from player {}", action.id, action.player);
-            println!("{event}");
-            if let Some(text) = &mut notice {
-                text.push_str(" | ");
-                text.push_str(&event);
-            } else {
-                notice = Some(event);
-            }
+        self.map.read_into(bytes, players)?;
+        if players.iter().any(|&p| !location(p).is_finite()) {
+            return Err("Player position exceeds display range".into());
         }
-        Ok(Frame { players, notice })
+        append_waves(&mut notice, self.feedback.read_slice(bytes)?);
+        Ok(notice)
+    }
+}
+
+fn append_waves(notice: &mut Option<String>, actions: &[Action]) {
+    // Limit log output and title length even if a frame carries a burst of waves.
+    const DISPLAY_LIMIT: usize = 2 * MAX_PLAYERS;
+    for action in actions.iter().take(DISPLAY_LIMIT) {
+        let phase = if action.verified {
+            "verified"
+        } else {
+            "predicted"
+        };
+        let event = format!("{phase} wave #{} from player {}", action.id, action.player);
+        println!("{event}");
+        if let Some(text) = notice {
+            text.push_str(" | ");
+            text.push_str(&event);
+        } else {
+            *notice = Some(event);
+        }
+    }
+    if actions.len() > DISPLAY_LIMIT
+        && let Some(text) = notice
+    {
+        write!(
+            text,
+            " | {} more wave events",
+            actions.len() - DISPLAY_LIMIT
+        )
+        .unwrap();
     }
 }
 
@@ -180,6 +206,8 @@ fn advance<C: Client>(
     In(input): In<Option<Controls>>,
     mut session: NonSendMut<Session<C>>,
     mut status: ResMut<WalkStatus>,
+    mut players: Local<Vec<Player>>,
+    mut message: Local<String>,
 ) -> Pending {
     let session = &mut *session;
     let mut pending = Pending::default();
@@ -198,33 +226,39 @@ fn advance<C: Client>(
         input.keys = 0;
         input.wave = false;
     }
-    let result = client.frame(input, generation);
+    let result = client.frame(input, generation, &mut players);
     let (state, generation) = client.status();
     if state != SessionState::InMatch || session.generation != Some(generation) {
         pending.clear = true;
         session.notice = None;
         session.generation = Some(generation);
     }
+    message.clear();
     match state {
         SessionState::Failed(_) | SessionState::Disconnected(_) => {
             session.client = None;
-            status.0 = format!("{state} | R to retry");
+            write!(message, "{state} | R to retry").unwrap();
         }
-        SessionState::Connecting => status.0 = state.to_string(),
+        SessionState::Connecting => write!(message, "{state}").unwrap(),
         SessionState::InMatch => match result {
-            Err(error) => status.0 = format!("view error ({error})"),
-            Ok(frame) => {
-                if frame.notice.is_some() {
-                    session.notice = frame.notice;
+            Err(error) => write!(message, "view error ({error})").unwrap(),
+            Ok(notice) => {
+                if notice.is_some() {
+                    session.notice = notice;
                 }
-                status.0 = format!("{state} | players {}", frame.players.len());
+                write!(message, "{state} | players {}", players.len()).unwrap();
                 if let Some(text) = &session.notice {
-                    status.0.push_str(" | ");
-                    status.0.push_str(text);
+                    message.push_str(" | ");
+                    message.push_str(text);
                 }
-                pending.players = Some(frame.players);
+                // Walk validates at most two distinct players. Pass the slots
+                // by value and keep the decoder's allocation for the next update.
+                pending.players = Some(std::array::from_fn(|i| players.get(i).copied()));
             }
         },
+    }
+    if status.0 != *message {
+        std::mem::swap(&mut status.0, &mut message);
     }
     pending
 }
@@ -232,29 +266,36 @@ fn advance<C: Client>(
 fn apply(
     In(Pending { clear, players }): In<Pending>,
     mut commands: Commands,
-    mut avatars: Query<(Entity, &mut Avatar, &mut Transform)>,
+    mut avatars: Query<(Entity, &mut Avatar, Option<&mut Transform>)>,
 ) {
     if !clear && players.is_none() {
         return;
     }
-    let mut next: HashMap<_, _> = players
-        .unwrap_or_default()
-        .into_iter()
-        .map(|p| (p.key, p))
-        .collect();
-    // Only query live avatars. An externally despawned entity is recreated
-    // without consulting a stale ID, and row order never enters the lookup.
-    for (entity, mut avatar, mut transform) in &mut avatars {
-        if !clear && let Some(player) = next.remove(&avatar.0.key) {
+    let mut next = players.unwrap_or_default();
+    // Match by key even if rows swap or an external system despawns an avatar.
+    for (entity, mut avatar, transform) in &mut avatars {
+        if !clear
+            && let Some(player) = next
+                .iter_mut()
+                .find_map(|slot| slot.take_if(|player| player.key == avatar.0.key))
+        {
+            if let Some(mut transform) = transform {
+                if avatar.0.position != player.position {
+                    transform.translation = location(player);
+                }
+            } else {
+                commands
+                    .entity(entity)
+                    .insert(Transform::from_translation(location(player)));
+            }
             if avatar.0 != player {
-                transform.translation = location(player);
                 avatar.0 = player;
             }
         } else {
             commands.entity(entity).despawn();
         }
     }
-    for player in next.into_values() {
+    for player in next.into_iter().flatten() {
         commands.spawn((
             Avatar(player),
             Transform::from_translation(location(player)),
@@ -271,7 +312,22 @@ fn location(player: Player) -> Vec3 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{rc::Rc, time::Duration};
+    use std::{collections::HashMap, rc::Rc, time::Duration};
+
+    #[test]
+    fn wave_bursts_have_a_bounded_title() {
+        let mut notice = None;
+        let action = Action {
+            player: 1,
+            generation: 1,
+            id: 1,
+            verified: true,
+        };
+        append_waves(&mut notice, &[action; 100]);
+        let title = notice.unwrap();
+        assert_eq!(title.matches("verified wave").count(), 4);
+        assert!(title.ends_with("96 more wave events"));
+    }
 
     fn player(birth: u64) -> Player {
         Player {
@@ -308,13 +364,16 @@ mod tests {
             (self.state, self.generation)
         }
 
-        fn frame(&mut self, input: Controls, generation: u32) -> Result<Frame, String> {
+        fn frame(
+            &mut self,
+            input: Controls,
+            generation: u32,
+            players: &mut Vec<Player>,
+        ) -> Result<Option<String>, String> {
             assert_eq!(generation, self.generation);
             self.calls.push(input);
-            Ok(Frame {
-                players: self.result.clone()?,
-                notice: input.wave.then(|| "predicted wave".into()),
-            })
+            players.clone_from(self.result.as_ref().map_err(Clone::clone)?);
+            Ok(input.wave.then(|| "predicted wave".into()))
         }
     }
 
@@ -359,6 +418,27 @@ mod tests {
     }
 
     #[test]
+    fn unchanged_frame_keeps_status_and_components_clean() {
+        let mut app = demo();
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .clear();
+        let before = ids(&mut app);
+        let ticks = |app: &App| {
+            let entity = app.world().entity(before[&1]);
+            (
+                app.world().resource_ref::<WalkStatus>().last_changed(),
+                entity.get_ref::<Avatar>().unwrap().last_changed(),
+                entity.get_ref::<Transform>().unwrap().last_changed(),
+            )
+        };
+        let original = ticks(&app);
+        app.update();
+        assert_eq!(ids(&mut app), before);
+        assert_eq!(ticks(&app), original);
+    }
+
+    #[test]
     fn input_frame_scene_and_cleanup() {
         let mut app = demo();
         let owner = Rc::downgrade(&client(&mut app).owner);
@@ -399,6 +479,13 @@ mod tests {
         app.update();
         assert_eq!(ids(&mut app), before);
         assert_eq!(app.world().get::<Avatar>(before[&1]).unwrap().0, moved);
+        assert_eq!(
+            app.world()
+                .get::<Transform>(before[&1])
+                .unwrap()
+                .translation,
+            Vec3::new(-192., 0., 0.)
+        );
         app.world_mut().despawn(before[&1]);
         client(&mut app).result = Ok(vec![moved]);
         app.update();
@@ -409,6 +496,25 @@ mod tests {
         app.update();
         assert_ne!(ids(&mut app)[&1], after[&1]);
         client(&mut app).result = Ok(vec![]);
+        app.update();
+        assert!(ids(&mut app).is_empty());
+    }
+
+    #[test]
+    fn missing_transform_is_restored_without_duplicating_or_leaking_avatars() {
+        let mut app = demo();
+        let before = ids(&mut app);
+        let player = before[&1];
+        app.world_mut().entity_mut(player).remove::<Transform>();
+        app.update();
+        assert_eq!(ids(&mut app), before);
+        assert_eq!(
+            app.world().get::<Transform>(player).unwrap().translation,
+            Vec3::new(64., -128., 0.)
+        );
+
+        app.world_mut().entity_mut(player).remove::<Transform>();
+        client(&mut app).state = SessionState::Disconnected(3);
         app.update();
         assert!(ids(&mut app).is_empty());
     }

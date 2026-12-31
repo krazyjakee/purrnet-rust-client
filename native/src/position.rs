@@ -74,6 +74,19 @@ impl PositionMap {
     ///
     /// Checks section boundaries and Player contents. Other payloads are skipped.
     pub fn read(&self, frame: &[u8]) -> Result<Vec<Player>, String> {
+        let mut players = Vec::new();
+        self.read_into(frame, &mut players)?;
+        Ok(players)
+    }
+
+    /// Replace the contents of a reusable player buffer and return the validated
+    /// table for tick and match information. On error the buffer is empty.
+    pub fn read_into<'a>(
+        &self,
+        frame: &'a [u8],
+        players: &mut Vec<Player>,
+    ) -> Result<EntityTable<'a>, String> {
+        players.clear();
         let table = EntityTable::parse(frame).map_err(|e| e.to_string())?;
         let hash = u64::from_le_bytes(frame[8..16].try_into().unwrap());
         if hash != self.game_hash {
@@ -84,7 +97,7 @@ impl PositionMap {
         // Cheetah v0.58.0 embed_game.h aligns each section header to 8 bytes.
         let mut at = 48 + table.entities().len() * 32;
         let packet = &frame[..word(frame, 16) as usize];
-        let mut players = None;
+        let mut section = None;
         for _ in 0..word(frame, 40) {
             let (header, rest) = packet
                 .get(at.next_multiple_of(8)..)
@@ -98,15 +111,21 @@ impl PositionMap {
             if word(header, 0) != COMPONENT || word(header, 4) != self.type_id {
                 continue;
             }
-            if players.is_some() {
+            if section.is_some() {
                 return Err("duplicate Player section".into());
             }
             if word(header, 12) != self.stride {
                 return Err("Player stride differs from the active schema".into());
             }
-            players = Some(self.decode(&table, body, word(header, 8) as usize)?);
+            section = Some((body, word(header, 8) as usize));
         }
-        Ok(players.unwrap_or_default())
+        if let Some((body, count)) = section
+            && let Err(error) = self.decode(&table, body, count, players)
+        {
+            players.clear();
+            return Err(error);
+        }
+        Ok(table)
     }
 
     fn decode(
@@ -114,21 +133,21 @@ impl PositionMap {
         table: &EntityTable<'_>,
         body: &[u8],
         count: usize,
-    ) -> Result<Vec<Player>, String> {
+        players: &mut Vec<Player>,
+    ) -> Result<(), String> {
         // The entity indices precede the values, with padding to 8 bytes.
         let stride = self.stride as usize;
-        if count > table.entities().len() {
-            return Err("more Player rows than entities".into());
+        if count > super::MAX_PLAYERS || count > table.entities().len() {
+            return Err("too many Player rows for Walk".into());
         }
         let (indices, values) = body
             .split_at_checked((count * 4).next_multiple_of(8))
             .ok_or("truncated Player row indices")?;
-        if count > values.len() / stride {
-            return Err("truncated Player values".into());
+        if count.checked_mul(stride) != Some(values.len()) {
+            return Err("invalid Player payload length".into());
         }
-        let entities: Vec<_> = table.entities().collect();
         let offset = self.offset as usize;
-        let mut players = Vec::with_capacity(count);
+        players.reserve(count);
         for (row, value) in indices
             .as_chunks::<4>()
             .0
@@ -136,20 +155,27 @@ impl PositionMap {
             .zip(values.chunks_exact(stride))
             .take(count)
         {
-            let entity = entities
-                .get(word(row, 0) as usize)
+            let entity = table
+                .entity(word(row, 0) as usize)
                 .ok_or("Player references a missing entity")?;
+            if players.iter().any(|p| p.key == entity.key) {
+                return Err("duplicate Player identity".into());
+            }
             // resolve checked the eight bytes fit in one full stride.
+            let position = [
+                f32::from_bits(word(value, offset)),
+                f32::from_bits(word(value, offset + 4)),
+            ];
+            if !position.iter().all(|v| v.is_finite()) {
+                return Err("non-finite Player position".into());
+            }
             players.push(Player {
                 key: entity.key,
                 owned: entity.owned_by_me,
-                position: [
-                    f32::from_bits(word(value, offset)),
-                    f32::from_bits(word(value, offset + 4)),
-                ],
+                position,
             });
         }
-        Ok(players)
+        Ok(())
     }
 }
 
@@ -273,6 +299,34 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn reuses_player_storage_and_clears_partial_results() {
+        let map = PositionMap::resolve(SCHEMA.as_bytes()).unwrap();
+        let mut players = Vec::with_capacity(2);
+        let storage = players.as_ptr();
+        let mut frame = sample();
+        let table = map.read_into(&frame, &mut players).unwrap();
+        assert_eq!(table.verified_tick, 98);
+        assert_eq!(players, map.read(&frame).unwrap());
+        map.read_into(TABLE, &mut players).unwrap();
+        assert!(players.is_empty());
+
+        // The second row references an entity outside the table.
+        let section = TABLE.len() + 32;
+        frame.extend_from_slice(&[0; 12]);
+        let size = frame.len() as u32;
+        put(&mut frame, 16, size);
+        put(&mut frame, section + 8, 2);
+        put(&mut frame, section + 16, 32);
+        put(&mut frame, section + 28, 2);
+        assert!(map.read_into(&frame, &mut players).is_err());
+        assert!(players.is_empty());
+        put(&mut frame, section + 28, 1);
+        map.read_into(&frame, &mut players).unwrap();
+        assert_eq!(players.len(), 2);
+        assert_eq!(players.as_ptr(), storage);
+    }
+
+    #[test]
     fn rejects_incompatible_layouts() {
         for schema in [
             SCHEMA.replace("Player", "Pawn"),
@@ -288,6 +342,31 @@ pub(crate) mod tests {
         assert!(map.read(&frame).unwrap_err().contains("game build changed"));
         let refreshed = PositionMap::resolve(SCHEMA.replace("2a", "2b").as_bytes()).unwrap();
         compare(&refreshed, &frame);
+    }
+
+    #[test]
+    fn rejects_ambiguous_or_non_finite_players() {
+        let map = PositionMap::resolve(SCHEMA.as_bytes()).unwrap();
+        let section = TABLE.len() + 32;
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            for axis in [section + 36, section + 40] {
+                let mut frame = sample();
+                put(&mut frame, axis, bad.to_bits());
+                assert!(map.read(&frame).is_err());
+            }
+        }
+        let mut frame = sample();
+        frame.extend_from_slice(&[0; 12]);
+        let len = frame.len() as u32;
+        put(&mut frame, 16, len);
+        put(&mut frame, section + 16, 32);
+        assert!(map.read(&frame).is_err()); // extra value
+        put(&mut frame, section + 8, 2);
+        assert!(map.read(&frame).is_err()); // repeated row
+        put(&mut frame, section + 28, 1);
+        assert_eq!(map.read(&frame).unwrap().len(), 2);
+        frame.copy_within(48..64, 80);
+        assert!(map.read(&frame).is_err()); // distinct rows, same key
     }
 
     #[test]

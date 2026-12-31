@@ -33,7 +33,7 @@ For a sound that should play only once, decide whether to wait for a verified ev
 
 ## Hosting choices
 
-The first multiplayer test will use two processes on the same computer with a direct connection. This keeps room discovery and service credentials out of the test. Player-hosted sessions, dedicated servers and Consensus rooms have different setup requirements. Treat each as a separate compatibility target.
+The [Walk network checks](../native/README.md#reproduce-the-network-checks) run a host and a joiner on the same computer over loopback UDP. They require no room discovery or service credentials. Hosted rooms and dedicated servers remain outside the scope of the sample.
 
 ## Read the upstream guides
 

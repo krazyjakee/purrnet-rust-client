@@ -97,19 +97,26 @@ impl<'a> EntityTable<'a> {
 
     /// Iterate in packet order. Row numbers can change between frames.
     pub fn entities(&self) -> impl ExactSizeIterator<Item = ViewEntity> + '_ {
-        self.rows.iter().map(|row| {
-            let flags = word(row, 16);
-            let parent = word(row, 24);
-            ViewEntity {
-                key: EntityKey {
-                    birth: u64::from_le_bytes(row[..8].try_into().unwrap()),
-                    lineage: u64::from_le_bytes(row[8..16].try_into().unwrap()),
-                    local: flags & 4 != 0,
-                },
-                owned_by_me: flags & 1 != 0,
-                parent_row: (parent != u32::MAX).then_some(parent),
-            }
-        })
+        self.rows.iter().map(decode_entity)
+    }
+
+    /// Decode one row by index in constant time. Returns None outside the table.
+    pub fn entity(&self, index: usize) -> Option<ViewEntity> {
+        self.rows.get(index).map(decode_entity)
+    }
+}
+
+fn decode_entity(row: &[u8; ROW]) -> ViewEntity {
+    let flags = word(row, 16);
+    let parent = word(row, 24);
+    ViewEntity {
+        key: EntityKey {
+            birth: u64::from_le_bytes(row[..8].try_into().unwrap()),
+            lineage: u64::from_le_bytes(row[8..16].try_into().unwrap()),
+            local: flags & 4 != 0,
+        },
+        owned_by_me: flags & 1 != 0,
+        parent_row: (parent != u32::MAX).then_some(parent),
     }
 }
 

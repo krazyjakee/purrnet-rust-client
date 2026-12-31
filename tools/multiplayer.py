@@ -44,7 +44,6 @@ class Player:
 @dataclass(frozen=True)
 class Frame:
     tick: int
-    confirmed: int
     players: dict
 
     def owner(self):
@@ -62,6 +61,7 @@ class Peer:
         self.paced = arguments[0] == "join" and arguments[2] > 0
         self.last_step = 0.0
         self.history = deque(maxlen=12)
+        self.confirmed = ()
         self.buffer = bytearray()
         self.log = stack.enter_context(tempfile.TemporaryFile())
         self.process = subprocess.Popen(
@@ -104,9 +104,13 @@ class Peer:
         fields = reply.split()
         if fields and fields[0] == "frame":
             try:
-                tick, confirmed = map(int, fields[1:3])
+                tick = int(fields[1])
                 players = {}
-                for entry in fields[3:]:
+                for entry in fields[2:]:
+                    if entry.startswith("wave,"):
+                        _, player, generation, command = entry.split(",")
+                        self.confirmed += ((int(player), int(generation), int(command)),)
+                        continue
                     key, owned, x, y = entry.split(",")
                     x, y = float(x), float(y)
                     if key in players or owned not in ("0", "1") or not (
@@ -114,8 +118,8 @@ class Peer:
                     ):
                         raise ValueError(f"invalid player {entry!r}")
                     players[key] = Player(owned == "1", x, y)
-                return Frame(tick, confirmed, players)
-            except ValueError as error:
+                return Frame(tick, players)
+            except (IndexError, ValueError) as error:
                 raise Failure(f"{self.label}: malformed frame {reply!r}") from error
         require(
             reply == "connecting"
@@ -155,7 +159,7 @@ class Peer:
 def udp_socket():
     reserved = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
-        reserved.bind(("0.0.0.0", 0))
+        reserved.bind(("127.0.0.1", 0))
     except OSError:
         reserved.close()
         raise
@@ -209,21 +213,21 @@ def compare_pair(host_frame, join_frame, phase):
     return host_frame, join_frame
 
 
-def settle(host, join, phase, confirmed):
+def settle(host, join, phase, confirmed=((), ())):
     frames = ({}, {})
     latest = None
     for index in steps():
         latest = (host.step(), join.step())
         recorded = []
-        for peer, frame, history, count in zip((host, join), latest, frames, confirmed):
+        for peer, frame, history, expected in zip((host, join), latest, frames, confirmed):
             if frame == "connecting":
                 continue
             frame = expect_frame(frame, peer.label)
             require(
-                frame.confirmed <= count,
-                f"{phase}: {peer.label} confirmed {frame.confirmed} actions, expected {count}",
+                peer.confirmed == expected[:len(peer.confirmed)],
+                f"{phase}: {peer.label} confirmed {peer.confirmed}, expected {expected}",
             )
-            if index >= 90 and len(frame.players) == 2 and frame.confirmed == count:
+            if index >= 90 and len(frame.players) == 2 and peer.confirmed == expected:
                 history[frame.tick] = frame
                 recorded.append(frame.tick)
         # A match must involve at least one tick recorded on this step.
@@ -231,7 +235,8 @@ def settle(host, join, phase, confirmed):
         if common:
             tick = max(common)
             result = compare_pair(frames[0][tick], frames[1][tick], phase)
-            print(f"{phase}: both views agree at verified tick {tick}, waves {confirmed}")
+            print(f"{phase}: both views agree at verified tick {tick}, "
+                  f"confirmed waves (host, join) = ({len(host.confirmed)}, {len(join.confirmed)})")
             return result
     raise Failure(f"{phase}: no common settled verified tick, last replies {latest}")
 
@@ -240,7 +245,7 @@ def move(host, join, phase, before, host_keys, join_keys):
     for _ in steps(90):
         host.step_frame(host_keys)
         join.step_frame(join_keys)
-    after, _ = settle(host, join, phase, (0, 0))
+    after, _ = settle(host, join, phase)
     require(
         before.players.keys() == after.players.keys(),
         f"{phase}: player identities changed during movement",
@@ -287,7 +292,7 @@ def play(start, executable, latency, loss):
         return start(label, executable, "join", port, latency, loss)
 
     join = connect("late joiner")
-    pair, joined = settle(host, join, "late join", (0, 0))
+    pair, joined = settle(host, join, "late join")
     unchanged(moved.players[key], joined.players[key], "late join host position")
     pair = move(host, join, "host movement", pair, W, 0)
     pair = move(host, join, "joiner movement", pair, 0, A)
@@ -295,18 +300,20 @@ def play(start, executable, latency, loss):
 
     host.step_frame()
     join.step_frame(action=1)
-    settle(host, join, "confirmed wave", (1, 1))
-    seen, _ = settle(host, join, "wave remains exactly once", (1, 1))
+    # Player 2 sends command 1 on its first join and again after two rejoins.
+    first = ((2, 1, 1),)
+    settle(host, join, "confirmed wave", (first, first))
+    seen, _ = settle(host, join, "wave remains exactly once", (first, first))
 
     for attempt in range(1, 3):
         join.close()
         solo = wait_solo(host)
         require(solo.owner() == key, "host identity changed while the joiner left")
-        require(solo.confirmed == 1, "host lost or duplicated the confirmed wave")
+        require(host.confirmed == first, "host lost or duplicated the confirmed wave")
         unchanged(seen.players[key], solo.players[key], "host after leave")
         join = connect(f"reconnect {attempt}")
-        _, joined = settle(host, join, f"reconnect {attempt}", (1, 0))
-        seen, later_joined = settle(host, join, f"neutral reconnect {attempt}", (1, 0))
+        _, joined = settle(host, join, f"reconnect {attempt}", (first, ()))
+        seen, later_joined = settle(host, join, f"neutral reconnect {attempt}", (first, ()))
         require(
             joined.players.keys() == later_joined.players.keys(),
             f"reconnect {attempt}: player identities changed at rest",
@@ -314,17 +321,18 @@ def play(start, executable, latency, loss):
         for player_key, player in joined.players.items():
             unchanged(player, later_joined.players[player_key], f"reconnect {attempt}")
 
-    # A new avatar can receive the previous player's slot and start again at ID 1.
     host.step_frame()
     join.step_frame(action=1)
-    settle(host, join, "new wave after reconnect", (2, 1))
+    rejoined = ((2, 3, 1),)
+    settle(host, join, "new wave after reconnect", (first + rejoined, rejoined))
     host.close()
     wait_reason(join, HOST_LEFT, "lost host", loss=loss)
+    require(join.confirmed == rejoined, "unexpected wave while waiting for host loss")
     join.close()
     restarted = start("restarted host", executable, "host", port)
     wait_solo(restarted)
     join = connect("joiner after host restart")
-    settle(restarted, join, "retry after host loss", (0, 0))
+    settle(restarted, join, "retry after host loss")
     join.close()
     restarted.close()
 
@@ -357,7 +365,10 @@ def failures(start, executable, mismatch):
         port = reserved.getsockname()[1]
         busy = start("busy port", executable, "host", port, expect_ready=False)
         reply = busy.read()
-        require(reply.startswith("error "), f"busy port: expected an error, got {reply!r}")
+        require(
+            reply.startswith(f"error cannot host on UDP port {port}."),
+            f"busy port: expected a bind error for port {port}, got {reply!r}",
+        )
         print(f"busy port: {reply}")
 
     absent = start("unavailable host", executable, "join", port, 0, 0)
@@ -372,7 +383,7 @@ def failures(start, executable, mismatch):
     wait_solo(host)
 
     join = start("retry joiner", executable, "join", port, 0, 0)
-    settle(host, join, "compatible retry on same port", (0, 0))
+    settle(host, join, "compatible retry on same port")
     join.close()
     host.close()
 

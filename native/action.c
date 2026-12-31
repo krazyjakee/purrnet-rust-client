@@ -1,26 +1,48 @@
+#include <stdlib.h>
 #include "purr/embed.h"
 #include "purr/embed_view.h"
 
-// Return NULL for a queued command, or a diagnostic to copy before the next call.
-const char *client_wave(purr_embed *host, int32_t id) {
-    uint32_t size = 0;
-    const char *json = purr_embed_schema(host, &size);
-    purr_view_schema *schema = json ? purr_view_schema_parse(json, size, NULL, 0) : NULL;
-    if (!schema) return "cannot read Wave schema";
+// The linked game's schema is immutable for the lifetime of a host.
+typedef struct {
+    purr_view_schema *schema;
+    purr_view_command_builder command;
+} wave_builder;
 
-    purr_view_command_builder command = {0};
-    const uint8_t *payload = NULL;
-    const char *error = NULL;
-    if (!purr_view_cmd_begin_named(&command, schema, "Wave") ||
-        !purr_view_cmd_set_i32(&command, "id", id) ||
-        !purr_view_cmd_finish(&command, &payload, &size)) {
-        error = "expected Wave(int id) in the active schema";
-    } else if (!purr_embed_command(host, command.type->id, 0, 0, payload, size)) {
-        error = purr_embed_refused(host);
+void client_free_wave(void *cache) {
+    wave_builder *builder = cache;
+    if (!builder) return;
+    purr_view_cmd_free(&builder->command);
+    purr_view_schema_free(builder->schema);
+    free(builder);
+}
+
+// Return NULL for a queued command, or a diagnostic to copy before the next call.
+const char *client_wave_cached(purr_embed *host, void **cache, int32_t id) {
+    wave_builder *builder = *cache;
+    uint32_t size = 0;
+    if (!builder) {
+        const char *json = purr_embed_schema(host, &size);
+        builder = calloc(1, sizeof *builder);
+        if (!builder) return "cannot allocate Wave builder";
+        builder->schema = json ? purr_view_schema_parse(json, size, NULL, 0) : NULL;
+        if (!builder->schema) {
+            free(builder);
+            return "cannot read Wave schema";
+        }
+        *cache = builder;
     }
-    purr_view_cmd_free(&command);
-    purr_view_schema_free(schema);
-    return error;
+
+    purr_view_command_builder *command = &builder->command;
+    const uint8_t *payload = NULL;
+    if (!purr_view_cmd_begin_named(command, builder->schema, "Wave") ||
+        !purr_view_cmd_set_i32(command, "id", id) ||
+        !purr_view_cmd_finish(command, &payload, &size)) {
+        return "expected Wave(int id) in the active schema";
+    }
+    if (!purr_embed_command(host, command->type->id, 0, 0, payload, size)) {
+        return purr_embed_refused(host);
+    }
+    return NULL;
 }
 
 typedef struct {
@@ -64,7 +86,7 @@ int32_t client_read_waves(const uint8_t *frame, uint32_t size, const wave_map *m
     int32_t count = 0;
     while (purr_view_event_iter_next(&events, &event)) {
         if (event.type_id != map->type) continue;
-        const uint32_t phase = event.flags & (PURR_VIEW_EVENT_PREDICTED | PURR_VIEW_EVENT_VERIFIED);
+        const uint32_t phase = event.flags & ~PURR_VIEW_EVENT_AGAIN;
         action wave = {.verified = phase == PURR_VIEW_EVENT_VERIFIED};
         if ((!wave.verified && phase != PURR_VIEW_EVENT_PREDICTED) ||
             event.value_size < map->size ||

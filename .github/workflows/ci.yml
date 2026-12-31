@@ -70,7 +70,7 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal --component rustfmt,clippy
           python3 -m venv "$RUNNER_TEMP/tools"
-          "$RUNNER_TEMP/tools/bin/pip" install cmake==4.5.2 ninja==1.13.2
+          "$RUNNER_TEMP/tools/bin/pip" install --only-binary=:all: --require-hashes -r .github/walk-requirements.txt
           echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
           echo "CHEETAH_SRC=$RUNNER_TEMP/Cheetah" >> "$GITHUB_ENV"
           echo "CHEETAH_BUILD=$RUNNER_TEMP/build" >> "$GITHUB_ENV"
@@ -79,7 +79,8 @@ jobs:
         run: |
           mkdir "$CHEETAH_SRC"
           rev=c7f502eff09d92c3b96dc730e2e968fc33b24b5f
-          curl -fLsS --retry 3 "https://codeload.github.com/PurrNet/Cheetah/tar.gz/$rev" -o "$RUNNER_TEMP/source.tar.gz"
+          curl --proto '=https' -fLsS --retry 3 "https://codeload.github.com/PurrNet/Cheetah/tar.gz/$rev" -o "$RUNNER_TEMP/source.tar.gz"
+          echo "67add40e57e509ab61a0b32803fbe8d241e05a932fae58145017778fd51e53ed  $RUNNER_TEMP/source.tar.gz" | shasum -a 256 -c -
           tar -xzf "$RUNNER_TEMP/source.tar.gz" -C "$CHEETAH_SRC" --strip-components=1
           sample/build.sh "$CHEETAH_SRC" "$CHEETAH_BUILD"
           sample/check.sh "$CHEETAH_SRC" "$CHEETAH_BUILD"

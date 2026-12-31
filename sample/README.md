@@ -15,10 +15,15 @@ work=$(mktemp -d)
 src="$work/Cheetah"
 build="$work/build"
 rev=c7f502eff09d92c3b96dc730e2e968fc33b24b5f
-mkdir "$src"
-curl -fL "https://github.com/PurrNet/Cheetah/archive/$rev.tar.gz" -o "$work/source.tar.gz"
-tar -xzf "$work/source.tar.gz" -C "$src" --strip-components=1
-sample/build.sh "$src" "$build"
+(
+    set -e
+    test -n "$work"
+    mkdir "$src"
+    curl --proto '=https' -fL "https://codeload.github.com/PurrNet/Cheetah/tar.gz/$rev" -o "$work/source.tar.gz"
+    echo "67add40e57e509ab61a0b32803fbe8d241e05a932fae58145017778fd51e53ed  $work/source.tar.gz" | shasum -a 256 -c -
+    tar -xzf "$work/source.tar.gz" -C "$src" --strip-components=1
+    sample/build.sh "$src" "$build"
+)
 ```
 
 [build.sh](build.sh) builds the compiler and native libraries together with `PURR_VERSION=0.58.0`. It runs `bin/purrc` with `--embed` to generate the following files under `$build/sample`.
@@ -41,7 +46,7 @@ sample/check.sh "$src" "$build"
 
 [check.sh](check.sh) contains the full C17 compile and link command. It adds the engine and platform include directories, links `platform/libpurr_platform.a` and `engine/libpurr.a` from the build with Apple's Security and CoreFoundation frameworks, then runs `$build/sample/check`. The game is linked into that executable. Keep `-DPURR_HAS_EMBED=1` so `purr/run.h` exposes its embed callbacks.
 
-[check.c](check.c) checks ABI 70 before using the layouts in `purr/embed.h`. It starts a local match with `--start`, parses the schema, holds D for six frames and uses `purr/embed_view.h` to find the entity row for the sole Player. It checks ownership and movement, releases the schema and destroys the host. A failed check exits nonzero. Expect a line like
+[check.c](check.c) checks ABI 70 before using the layouts in `purr/embed.h`. It checks the generated input sanitizer with invalid axes, including infinities and NaN. It starts a local match with `--start`, parses the schema, holds D for six frames and uses `purr/embed_view.h` to find the entity row for the sole Player. It checks ownership and movement, releases the schema and destroys the host. A failed check exits nonzero. Expect a line like
 
 ```text
 ABI 70, connected, schema OK, tick 4, owned Player.position = (0.033, 0.000)

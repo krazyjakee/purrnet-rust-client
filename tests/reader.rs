@@ -32,6 +32,22 @@ fn reads_the_cheetah_writer_output() {
 }
 
 #[test]
+fn remote_ownership_does_not_grant_local_control() {
+    // OWNED is set, OWNED_BY_ME is clear. The entity stays in the match world.
+    let bytes = changed(48 + 16, 2);
+    let frame = EntityTable::parse(&bytes).unwrap();
+    let player = frame.entities().next().unwrap();
+    assert!(!player.owned_by_me);
+    assert!(!player.key.local);
+}
+
+#[test]
+fn only_the_match_bit_marks_an_active_frame() {
+    let bytes = changed(20, 2);
+    assert!(!EntityTable::parse(&bytes).unwrap().in_match);
+}
+
+#[test]
 fn rejects_every_truncated_prefix() {
     for end in 0..FRAME.len() {
         assert!(EntityTable::parse(&FRAME[..end]).is_err(), "length {end}");
@@ -93,4 +109,15 @@ fn local_and_match_handles_do_not_collide() {
         }
     );
     assert_ne!(player, local);
+}
+
+#[test]
+fn indexed_rows_match_iteration_and_respect_declared_count() {
+    let table = EntityTable::parse(FRAME).unwrap();
+    for (index, row) in table.entities().enumerate() {
+        assert_eq!(table.entity(index), Some(row));
+    }
+    assert_eq!(table.entity(2), None);
+    assert_eq!(table.entity(usize::MAX), None);
+    assert_eq!(EntityTable::parse(&changed(36, 1)).unwrap().entity(1), None);
 }

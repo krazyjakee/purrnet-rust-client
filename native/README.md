@@ -52,4 +52,8 @@ tools/check-multiplayer.sh
 
 The test builds a deliberately different simulation in a temporary directory, then builds the matching pair. It drives two headless processes over UDP with an automatically selected port. Each request advances a frame of 1/60 s. It tests a baseline and 100 ms of added latency each way with 10% loss on the joiner. The delayed run follows the real socket clock. A dropped host farewell can trigger a timeout. Both paths must permit a retry.
 
-The driver tests separate and concurrent movement, late joins, two reconnects, wave confirmation, a busy port, a missing host and a mismatched simulation. It compares both identities and positions from verified views at a common verified tick after input settles, within 0.001 game units. Each wave must be confirmed once per connected client. A failure prints the phase, recent exchanges and native diagnostics. Each reply and phase has a timeout, and child processes are reaped on exit. This test needs no display. Keep the two-window keyboard check separate.
+After a late join, the driver moves each player separately and then both together. Once input settles, the peers must agree on player identities and positions at the same verified tick, within 0.001 game units.
+
+Player 2 waves on the first join and again after two reconnects. Both times the command ID is 1. Each connected client must confirm that player's wave exactly once, first for join generation 1 and then for generation 3.
+
+The driver also checks a busy port, a missing host and a mismatched simulation. Each reply and phase has a timeout. On failure it prints the phase, recent exchanges and native diagnostics. It reaps child processes on exit. This headless check leaves keyboard and drawing checks to the two-window walkthrough.

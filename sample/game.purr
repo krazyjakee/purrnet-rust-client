@@ -17,6 +17,13 @@ input Controls
         var y = (devices.keyboard.w.pressed ? 1 : 0) - (devices.keyboard.s.pressed ? 1 : 0);
         direction = float2(x, y);
     }
+
+    // A peer can supply input without running Sample. Accept only keyboard axes.
+    Sanitize()
+    {
+        if (direction.x != -1 && direction.x != 1) direction.x = 0;
+        if (direction.y != -1 && direction.y != 1) direction.y = 0;
+    }
 }
 
 singleton Roster

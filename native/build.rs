@@ -4,7 +4,14 @@ fn directory(name: &str) -> PathBuf {
     println!("cargo:rerun-if-env-changed={name}");
     let path =
         env::var_os(name).unwrap_or_else(|| panic!("set {name} as shown in sample/README.md"));
-    fs::canonicalize(&path).unwrap_or_else(|e| panic!("cannot open {name}={path:?}: {e}"))
+    let path =
+        fs::canonicalize(&path).unwrap_or_else(|e| panic!("cannot open {name}={path:?}: {e}"));
+    // Cargo interprets each stdout line as a potential build directive.
+    assert!(
+        path.to_str().is_some_and(|s| !s.contains(['\r', '\n'])),
+        "{name} must be a single-line UTF-8 path"
+    );
+    path
 }
 
 fn main() {

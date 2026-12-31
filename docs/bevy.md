@@ -34,7 +34,7 @@ The extra line should be `Tick 101 | visible 1 | spawned 0 | removed 0 | owned h
 - Give each session its own map. Clear its entities when leaving the session.
 - Use the full key across frames. A parent row number is valid only inside the frame that supplied it.
 - The example owns everything it spawns. If another system can despawn these entities, handle a stale Bevy ID before updating it.
-- Only remove missing entities when you received a complete table. A failed read should leave the previous scene intact.
+- Check for duplicate keys before applying ownership changes. Only remove missing entities when you received a complete table. A failed read should leave the previous scene intact.
 
 Run `cargo test --locked --example bevy` to check player identity. The test counts the entities tagged by the example because Bevy can also create internal entities.
 

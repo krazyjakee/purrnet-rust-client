@@ -5,6 +5,7 @@
 #include "purr/embed.h"
 
 _Static_assert(PURR_EMBED_ABI == 70, "expected Cheetah v0.58.0 headers");
+_Static_assert(PURR_GAME_PLAYERS == 2, "update Walk's MAX_PLAYERS for this game");
 _Static_assert(sizeof(int) == 4 && sizeof(float) == 4, "unsupported desktop ABI");
 
 purr_embed *walk_create(int argc, char **argv) {

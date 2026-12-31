@@ -14,6 +14,9 @@ pub mod desktop;
 mod position;
 pub use position::{Player, PositionMap};
 
+// Walk allocates one Player and one wave sequence per slot (see bridge.c).
+const MAX_PLAYERS: usize = 2;
+
 unsafe extern "C" {
     fn purr_embed_abi() -> u32;
     fn walk_create(argc: c_int, argv: *mut *mut c_char) -> *mut c_void;
@@ -110,6 +113,7 @@ impl std::fmt::Display for State {
 /// ```
 pub struct Host {
     raw: NonNull<c_void>,
+    wave: action::WaveBuilder,
     _args: Vec<Vec<u8>>,
     _argv: Vec<*mut c_char>,
     _lease: Lease,
@@ -186,6 +190,7 @@ impl Host {
             .ok_or("Cheetah initialization failed. Check the linked game and embed support")?;
         let mut host = Self {
             raw,
+            wave: action::WaveBuilder::default(),
             _args: args,
             _argv: argv,
             _lease: lease,

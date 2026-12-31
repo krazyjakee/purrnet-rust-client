@@ -1,3 +1,4 @@
+#include <math.h>
 #include <stdio.h>
 
 #include "game.h"
@@ -6,6 +7,21 @@
 #include "purr/run.h"
 
 _Static_assert(PURR_EMBED_ABI == 70, "build with Cheetah v0.58.0 headers");
+
+static int check_controls(void)
+{
+    if (!purr_game_api.sanitize_input) return 1;
+    const float invalid[] = {NAN, INFINITY, -INFINITY, 2, -3, 0.5f};
+    for (size_t i = 0; i < sizeof invalid / sizeof *invalid; ++i) {
+        Controls input = {.direction = {invalid[i], 1}};
+        purr_game_api.sanitize_input(&input);
+        if (input.direction.x != 0 || input.direction.y != 1) return 1;
+        input.direction = (purr_float2){-1, invalid[i]};
+        purr_game_api.sanitize_input(&input);
+        if (input.direction.x != -1 || input.direction.y != 0) return 1;
+    }
+    return 0;
+}
 
 static int check_player(purr_embed *host, const purr_view_schema *schema)
 {
@@ -72,6 +88,10 @@ int main(void)
         return 1;
     }
 
+    if (check_controls()) {
+        fputs("expected Walk to sanitize movement axes. Rebuild the sample.\n", stderr);
+        return 1;
+    }
     char *args[] = {"check", "--start", NULL};
     purr_embed_desc desc = {.game = &purr_host_game_api, .argc = 2, .argv = args};
     purr_embed *host = purr_embed_create(&desc);

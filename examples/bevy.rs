@@ -112,11 +112,13 @@ fn both_entities_keep_their_bevy_ids_and_ownership_when_rows_swap() {
     assert!(world.get::<ControlledHere>(player_id).unwrap().0);
     assert!(!world.get::<ControlledHere>(item_id).unwrap().0);
 
+    let before = world.entities().len();
     mirror.apply(&mut world, &reversed).unwrap();
     assert_eq!(mirror.entities[&player.key], player_id);
     assert_eq!(mirror.entities[&item.key], item_id);
     assert!(world.get::<ControlledHere>(player_id).unwrap().0);
     assert!(!world.get::<ControlledHere>(item_id).unwrap().0);
     assert_eq!(mirror.entities.len(), 2);
-    assert_eq!(world.entities().len(), 2);
+    assert_eq!(world.entities().len(), before);
+    assert_eq!(world.query::<&ControlledHere>().iter(&world).count(), 2);
 }

@@ -1,0 +1,56 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    name: Rust (${{ matrix.toolchain }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        toolchain: [stable, "1.95.0"]
+    env:
+      RUSTUP_TOOLCHAIN: ${{ matrix.toolchain }}
+      RUSTDOCFLAGS: -D warnings
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt,clippy
+      - if: matrix.toolchain == 'stable'
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo doc --locked --no-deps
+      - run: |
+          cargo test --locked --all-targets
+          cargo test --locked --doc
+          cargo run --locked --example bevy
+
+  reference:
+    name: Cheetah fixture comparison
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: PurrNet/Cheetah
+          ref: c7f502eff09d92c3b96dc730e2e968fc33b24b5f # v0.58.0
+          path: upstream
+          persist-credentials: false
+          sparse-checkout: |
+            engine/include
+            engine/src
+            platform/include
+            platform/src
+      - run: tools/check-fixtures.sh upstream

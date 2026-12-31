@@ -1,0 +1,15 @@
+[package]
+name = "purrnet-rust-client"
+version = "0.1.0-dev"
+edition = "2024"
+rust-version = "1.95"
+description = "Read PurrNet Cheetah view entities in Rust, with a headless Bevy ECS example"
+license = "MIT"
+repository = "https://github.com/krazyjakee/purrnet-rust-client"
+readme = "README.md"
+keywords = ["purrnet", "bevy", "gamedev", "multiplayer"]
+categories = ["game-development", "parser-implementations"]
+publish = false
+
+[dev-dependencies]
+bevy_ecs = { version = "0.20.1", default-features = false, features = ["std"] }

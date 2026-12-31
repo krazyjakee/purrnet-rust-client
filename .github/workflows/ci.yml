@@ -54,3 +54,47 @@ jobs:
             platform/include
             platform/src
       - run: tools/check-fixtures.sh upstream
+
+  walk:
+    name: Walk (macOS x86_64)
+    runs-on: macos-26-intel
+    timeout-minutes: 30
+    env:
+      RUSTUP_TOOLCHAIN: stable
+      RUSTDOCFLAGS: -D warnings
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare the desktop toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          python3 -m venv "$RUNNER_TEMP/tools"
+          "$RUNNER_TEMP/tools/bin/pip" install cmake==4.5.2 ninja==1.13.2
+          echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
+          echo "CHEETAH_SRC=$RUNNER_TEMP/Cheetah" >> "$GITHUB_ENV"
+          echo "CHEETAH_BUILD=$RUNNER_TEMP/build" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_DIR=$RUNNER_TEMP/target" >> "$GITHUB_ENV"
+      - name: Build Walk and run the reference host
+        run: |
+          mkdir "$CHEETAH_SRC"
+          rev=c7f502eff09d92c3b96dc730e2e968fc33b24b5f
+          curl -fLsS --retry 3 "https://codeload.github.com/PurrNet/Cheetah/tar.gz/$rev" -o "$RUNNER_TEMP/source.tar.gz"
+          tar -xzf "$RUNNER_TEMP/source.tar.gz" -C "$CHEETAH_SRC" --strip-components=1
+          sample/build.sh "$CHEETAH_SRC" "$CHEETAH_BUILD"
+          sample/check.sh "$CHEETAH_SRC" "$CHEETAH_BUILD"
+      - name: Check host lifetimes and run local matches
+        working-directory: native
+        run: |
+          cargo fmt --check
+          cargo test --locked --doc
+          cargo run --locked --example local
+      - name: Compare two processes on loopback
+        run: tools/check-multiplayer.sh
+      - name: Check the desktop plugin and build the window
+        working-directory: native
+        run: |
+          cargo test --locked --all-features --all-targets
+          cargo build --locked --features desktop --example desktop
+          cargo clippy --locked --all-features --all-targets -- -D warnings
+          cargo doc --locked --no-deps --all-features

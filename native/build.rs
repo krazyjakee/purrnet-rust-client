@@ -39,7 +39,7 @@ fn main() {
         println!("cargo:rerun-if-changed={}", dir.display());
         cc.include(dir);
     }
-    for file in ["bridge.c", "position.c"] {
+    for file in ["bridge.c", "position.c", "action.c"] {
         println!("cargo:rerun-if-changed={file}");
         cc.file(file);
     }

@@ -6,11 +6,22 @@ rust-version = "1.97.1"
 license = "MIT"
 publish = false
 
+[features]
+desktop = ["dep:bevy", "dep:softbuffer"]
+
 [dependencies]
 purrnet-rust-client = { path = ".." }
+bevy = { version = "=0.20.1", default-features = false, features = ["std", "bevy_winit", "x11"], optional = true }
+
+softbuffer = { version = "0.4.8", default-features = false, optional = true }
 
 [build-dependencies]
 cc = "1"
 
 [profile.dev]
 debug = 0
+
+[[example]]
+name = "desktop"
+path = "examples/desktop.rs"
+required-features = ["desktop"]

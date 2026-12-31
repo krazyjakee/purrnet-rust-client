@@ -22,11 +22,15 @@ input Controls
 singleton Roster
 {
     Map<PlayerID, Entity> players;
+    Map<PlayerID, int> generations;
+    Map<PlayerID, int> lastWave;
 }
 
 event(PlayerJoined joined) AddPlayer(mut Roster roster)
 {
     var start = float2(roster.players.count, 0);
+    // Keep this counter across departures. A later join can reuse the player number.
+    roster.generations[joined.player] += 1;
     roster.players[joined.player] = Spawn(Player { position = start }, Owner { player = joined.player });
 }
 
@@ -34,6 +38,17 @@ event(PlayerLeft left) RemovePlayer(mut Roster roster)
 {
     roster.players[left.player].Destroy();
     roster.players.Remove(left.player);
+    roster.lastWave.Remove(left.player);
+}
+
+event Waved { PlayerID player; int generation; int id; }
+
+// Sequence numbers start at one. Only the simulation chooses the sender.
+command(int id) Wave(PlayerID sender, mut Roster roster)
+{
+    if (id <= roster.lastWave[sender]) return;
+    roster.lastWave[sender] = id;
+    Send(Waved { player = sender, generation = roster.generations[sender], id = id });
 }
 
 // Owner selects which player's Controls this entity receives.

@@ -7,6 +7,10 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
+mod action;
+pub use action::{Action, Feedback};
+#[cfg(feature = "desktop")]
+pub mod desktop;
 mod position;
 pub use position::{Player, PositionMap};
 
@@ -123,6 +127,13 @@ impl Host {
     }
 
     pub fn start(mode: Mode) -> Result<Self, String> {
+        // Cheetah otherwise also offers rooms and listens on LAN interfaces.
+        if matches!(mode, Mode::Listen(_))
+            && (std::env::var_os("PURR_HIDDEN").as_deref() != Some("1".as_ref())
+                || std::env::var_os("PURR_RELAY").is_some_and(|s| !s.is_empty()))
+        {
+            return Err("loopback hosting requires PURR_HIDDEN=1 and an unset PURR_RELAY".into());
+        }
         let mut args = vec!["walk".to_owned()];
         match mode {
             Mode::Local => args.push("--start".into()),
@@ -135,6 +146,9 @@ impl Host {
                 latency_ms,
                 loss_percent,
             } => {
+                if latency_ms > 10_000 {
+                    return Err("latency must be 0..=10000 ms".into());
+                }
                 if loss_percent > 100 {
                     return Err("packet loss must be 0..=100 percent".into());
                 }
@@ -168,16 +182,20 @@ impl Host {
         // vectors leaves their allocations stable. Drop destroys C before freeing them.
         let raw = NonNull::new(unsafe { walk_create(args.len() as c_int, argv.as_mut_ptr()) })
             .ok_or("Cheetah initialization failed. Check the linked game and embed support")?;
-        let host = Self {
+        let mut host = Self {
             raw,
             _args: args,
             _argv: argv,
             _lease: lease,
         };
         host.schema()?;
+        // ABI 70 defers --host until the first frame's session gates.
+        if matches!(mode, Mode::Listen(_)) {
+            host.frame(0., 1., 1., 0)?;
+        }
         let (state, _, open) = host.status_raw();
         if let Mode::Listen(port) = mode
-            && (!open || state != State::InMatch)
+            && !open
         {
             return Err(format!(
                 "cannot host on UDP port {port}. Check whether it is in use ({state})"
@@ -291,6 +309,7 @@ mod tests {
                 host.frame(1. / 60., 800., 600., 8).unwrap();
             }
             position::tests::compare_live(&mut host);
+            action::tests::check_commands(&mut host);
         }
     }
 }
